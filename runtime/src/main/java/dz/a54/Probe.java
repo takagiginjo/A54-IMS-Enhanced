@@ -10,6 +10,23 @@ public final class Probe implements IXposedHookLoadPackage {
  final ConcurrentHashMap<String,String> last=new ConcurrentHashMap<>();
  public void handleLoadPackage(XC_LoadPackage.LoadPackageParam l){
  if(!"com.sec.imsservice".equals(l.packageName))return;
+ for(String spec:new String[]{"ims.settings.ImsServiceSwitchBase:isImsEnabled,isVoLteEnabled","ims.settings.ImsServiceSwitchEur:isImsEnabled,isVoLteEnabled","helper.DmConfigHelper:getImsSwitchValue","ims.settings.ImsSettingsProvider:query"})try{
+ String[] parts=spec.split(":");
+ Class<?> c=XposedHelpers.findClass("com.sec.internal."+parts[0],l.classLoader);
+ for(String method:parts[1].split(",")){
+ int n=XposedBridge.hookAllMethods(c,method,new XC_MethodHook(){
+ protected void afterHookedMethod(MethodHookParam p){
+ Object value=p.getResult();
+ String key=parts[0]+"."+method;
+ if(method.equals("getImsSwitchValue"))for(Object a:p.args)if(a instanceof String&&((String)a).matches("(?i)ims|volte|mmtel|enableims|enableservicevolte"))key+=":"+a;
+ String state=p.hasThrowable()?"exception":value instanceof Boolean||value instanceof Integer?String.valueOf(value):"called";
+ if(last.putIfAbsent(key+state,"1")==null){
+ StringBuilder trace=new StringBuilder();
+ for(StackTraceElement f:Thread.currentThread().getStackTrace())if(f.getClassName().startsWith("com.sec.internal.")&&trace.length()<620)trace.append(" ").append(f.getClassName()).append(".").append(f.getMethodName());
+ XposedBridge.log("A54IMS "+key+"="+state+trace);}
+ } }).size();
+ XposedBridge.log("A54IMS "+parts[0]+"."+method+" hooks="+n);}
+ }catch(Throwable e){XposedBridge.log("A54IMS unavailable "+spec);}
  final ThreadLocal<Boolean> eligible=new ThreadLocal<>();
  try{
  Class<?> gov=XposedHelpers.findClass("com.sec.internal.ims.core.RegistrationGovernorBase",l.classLoader);
@@ -17,15 +34,18 @@ public final class Probe implements IXposedHookLoadPackage {
  protected void beforeHookedMethod(MethodHookParam p){
  p.setObjectExtra("prior",eligible.get());eligible.remove();
  try{
+ XposedBridge.log("A54IMS governor "+p.thisObject.getClass().getName());
  Object task=XposedHelpers.getObjectField(p.thisObject,"mTask");
  Object profile=XposedHelpers.callMethod(task,"getProfile");
+ XposedBridge.log("A54IMS slot0="+Integer.valueOf(0).equals(XposedHelpers.callMethod(task,"getPhoneId"))+" emergency="+XposedHelpers.callMethod(profile,"hasEmergencySupport")+" profileMatch="+"Djezzy Algeria VoLTE".equals(XposedHelpers.callMethod(profile,"getName")));
  if(!Integer.valueOf(0).equals(XposedHelpers.callMethod(task,"getPhoneId"))||
  !Boolean.FALSE.equals(XposedHelpers.callMethod(profile,"hasEmergencySupport"))||
  !"Djezzy Algeria VoLTE".equals(XposedHelpers.callMethod(profile,"getName")))return;
  android.app.Application app=(android.app.Application)XposedHelpers.callStaticMethod(XposedHelpers.findClass("android.app.ActivityThread",null),"currentApplication");
  android.telephony.SubscriptionInfo info=app.getSystemService(android.telephony.SubscriptionManager.class).getActiveSubscriptionInfoForSimSlotIndex(0);
- if(info==null||info.getSubscriptionId()<0)return;
+ if(info==null||info.getSubscriptionId()<0){XposedBridge.log("A54IMS no subscription");return;}
  android.telephony.TelephonyManager tm=app.getSystemService(android.telephony.TelephonyManager.class).createForSubscriptionId(info.getSubscriptionId());
+ XposedBridge.log("A54IMS simMatch="+"60302".equals(tm.getSimOperator())+" networkMatch="+"60302".equals(tm.getNetworkOperator())+" roaming="+tm.isNetworkRoaming());
  if("60302".equals(tm.getSimOperator())&&"60302".equals(tm.getNetworkOperator())&&!tm.isNetworkRoaming()){
  eligible.set(true);XposedBridge.log("A54IMS Djezzy filter entered");
  }
@@ -37,7 +57,7 @@ public final class Probe implements IXposedHookLoadPackage {
  if(active&&p.getResult() instanceof java.util.Set)XposedBridge.log("A54IMS filter mmtel="+((java.util.Set<?>)p.getResult()).contains("mmtel"));
  }
  }).size();
- XposedBridge.log("A54IMS v2.2 filters="+count);
+ XposedBridge.log("A54IMS v2.3 filters="+count);
  }catch(Throwable e){XposedBridge.log("A54IMS filter unavailable");}
  for(String name:new String[]{"isImsEnabled","isVoLteEnabled"})try{
  XposedHelpers.findAndHookMethod("com.sec.internal.ims.settings.ImsServiceSwitch",l.classLoader,name,new XC_MethodHook(){
