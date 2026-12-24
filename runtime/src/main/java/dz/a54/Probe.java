@@ -92,15 +92,11 @@ public final class Probe implements IXposedHookLoadPackage {
  String src=new String(data,UTF_8), marker="\"imsswitch\": [";
  String out;
  if(key.endsWith(":raw/globalsettings")){
- org.json.JSONObject root=new org.json.JSONObject(src);
- org.json.JSONArray rows=root.getJSONArray("globalsetting");
- int hits=0;
- for(int i=0;i<rows.length();i++){
- org.json.JSONObject row=rows.getJSONObject(i);
- if("Djezzy_DZ".equals(row.optString("mnoname"))){row.put("use_mss_by_pdn",true);hits++;}
- }
- if(hits!=1)return;
- out=root.toString();
+ String tag="\"mnoname\": \"Djezzy_DZ\"";
+ int pos=src.indexOf(tag);
+ if(pos<0||pos!=src.lastIndexOf(tag))return;
+ int end=pos+tag.length();
+ out=src.substring(0,end)+",\"use_mss_by_pdn\":true"+src.substring(end);
  }else{
  if(!src.contains(marker))return;
  out=src.replace(marker,marker+"{\"mnoname\":\"Djezzy_DZ\",\"enableIms\":true,\"enableServiceVolte\":true},");
