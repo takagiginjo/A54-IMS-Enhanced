@@ -57,7 +57,7 @@ public final class Probe implements IXposedHookLoadPackage {
  if(active&&p.getResult() instanceof java.util.Set)XposedBridge.log("A54IMS filter mmtel="+((java.util.Set<?>)p.getResult()).contains("mmtel"));
  }
  }).size();
- XposedBridge.log("A54IMS v2.3 filters="+count);
+ XposedBridge.log("A54IMS v2.4 filters="+count);
  }catch(Throwable e){XposedBridge.log("A54IMS filter unavailable");}
  for(String name:new String[]{"isImsEnabled","isVoLteEnabled"})try{
  XposedHelpers.findAndHookMethod("com.sec.internal.ims.settings.ImsServiceSwitch",l.classLoader,name,new XC_MethodHook(){
@@ -79,6 +79,7 @@ public final class Probe implements IXposedHookLoadPackage {
  String expected;
  if(key.equals("com.sec.imsservice:raw/imsswitch"))expected="2e17f6f3a68cbc2c8aa187e8bfda5c1ff69adb7c4e9bd7cdf3a1ddf89fe2774d";
  else if(key.equals("com.sec.imsservice:raw/imsswitch_open"))expected="ee1421754b8e8968f41146b8eda8a1764c7f65ddbe5a83b99db7c6a71625151b";
+ else if(key.equals("com.sec.imsservice:raw/globalsettings"))expected="d79a9d5420e80cfadbf0a671eb2784f6400219dd034909728ab90542193beed5";
  else return;
  byte[] data;
  InputStream original=(InputStream)p.getResult();
@@ -89,8 +90,21 @@ public final class Probe implements IXposedHookLoadPackage {
  for(byte b:MessageDigest.getInstance("SHA-256").digest(data))hash.append(String.format("%02x",b&255));
  if(!expected.equals(hash.toString())){XposedBridge.log("A54IMS stock mismatch "+key);return;}
  String src=new String(data,UTF_8), marker="\"imsswitch\": [";
+ String out;
+ if(key.endsWith(":raw/globalsettings")){
+ org.json.JSONObject root=new org.json.JSONObject(src);
+ org.json.JSONArray rows=root.getJSONArray("globalsetting");
+ int hits=0;
+ for(int i=0;i<rows.length();i++){
+ org.json.JSONObject row=rows.getJSONObject(i);
+ if("Djezzy_DZ".equals(row.optString("mnoname"))){row.put("use_mss_by_pdn",true);hits++;}
+ }
+ if(hits!=1)return;
+ out=root.toString();
+ }else{
  if(!src.contains(marker))return;
- String out=src.replace(marker,marker+"{\"mnoname\":\"Djezzy_DZ\",\"enableIms\":true,\"enableServiceVolte\":true},");
+ out=src.replace(marker,marker+"{\"mnoname\":\"Djezzy_DZ\",\"enableIms\":true,\"enableServiceVolte\":true},");
+ }
  InputStream old=(InputStream)p.getResult();
  p.setResult(new ByteArrayInputStream(out.getBytes(UTF_8)));
  XposedBridge.log("A54IMS patched "+key);
