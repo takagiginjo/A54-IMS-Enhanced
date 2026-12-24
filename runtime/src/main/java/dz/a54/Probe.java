@@ -8,8 +8,27 @@ import java.util.concurrent.ConcurrentHashMap;
 import static java.nio.charset.StandardCharsets.UTF_8;
 public final class Probe implements IXposedHookLoadPackage {
  final ConcurrentHashMap<String,String> last=new ConcurrentHashMap<>();
+ final ThreadLocal<Boolean> checking=new ThreadLocal<>();
+ boolean home(){
+ if(checking.get()!=null)return false;
+ checking.set(true);
+ try{
+ android.app.Application app=(android.app.Application)XposedHelpers.callStaticMethod(XposedHelpers.findClass("android.app.ActivityThread",null),"currentApplication");
+ android.telephony.SubscriptionInfo info=app.getSystemService(android.telephony.SubscriptionManager.class).getActiveSubscriptionInfoForSimSlotIndex(0);
+ if(info==null||info.getSubscriptionId()<0)return false;
+ int sub=info.getSubscriptionId();
+ android.telephony.TelephonyManager tm=app.getSystemService(android.telephony.TelephonyManager.class).createForSubscriptionId(sub);
+ if(!"60302".equals(tm.getSimOperator())||!"60302".equals(tm.getNetworkOperator())||tm.isNetworkRoaming())return false;
+ if(last.putIfAbsent("cfg"+sub,"1")==null)try{
+ android.os.PersistableBundle b=app.getSystemService(android.telephony.CarrierConfigManager.class).getConfigForSubId(sub);
+ if(b!=null)XposedBridge.log("A54IMS slot0 carrierVolte="+b.get("carrier_volte_available_bool"));
+ }catch(Throwable ignored){}
+ return true;
+ }catch(Throwable t){return false;}finally{checking.remove();}
+ }
  public void handleLoadPackage(XC_LoadPackage.LoadPackageParam l){
  if(!"com.sec.imsservice".equals(l.packageName))return;
+ final ThreadLocal<Boolean> eligible=new ThreadLocal<>();
  for(String spec:new String[]{"ims.settings.ImsServiceSwitchBase:isImsEnabled,isVoLteEnabled","ims.settings.ImsServiceSwitchEur:isImsEnabled,isVoLteEnabled","helper.DmConfigHelper:getImsSwitchValue","ims.settings.ImsSettingsProvider:query"})try{
  String[] parts=spec.split(":");
  Class<?> c=XposedHelpers.findClass("com.sec.internal."+parts[0],l.classLoader);
@@ -19,6 +38,23 @@ public final class Probe implements IXposedHookLoadPackage {
  Object value=p.getResult();
  String key=parts[0]+"."+method;
  if(method.equals("getImsSwitchValue"))for(Object a:p.args)if(a instanceof String&&((String)a).matches("(?i)ims|volte|mmtel|enableims|enableservicevolte"))key+=":"+a;
+ try{
+ boolean dm=method.equals("getImsSwitchValue")&&Integer.valueOf(0).equals(value)&&p.args.length==3&&p.args[0] instanceof android.content.Context&&("ims".equals(p.args[1])||"volte".equals(p.args[1]))&&Integer.valueOf(0).equals(p.args[2]);
+ boolean base=parts[0].endsWith("SwitchBase")&&Boolean.FALSE.equals(value)&&XposedHelpers.getIntField(p.thisObject,"mPhoneId")==0;
+ if(!p.hasThrowable()&&(dm||base)){
+ boolean init=false,filter=false,skip=false;
+ for(StackTraceElement frame:Thread.currentThread().getStackTrace()){
+ String cls=frame.getClassName();
+ if(cls.endsWith(".NSDSSimEventManager"))init=true;
+ if(cls.contains("RegistrationGovernor"))filter=true;
+ if(cls.contains("Emergency")||frame.getMethodName().toLowerCase(java.util.Locale.ROOT).contains("emergency"))skip=true;
+ }
+ if(!skip&&(Boolean.TRUE.equals(eligible.get())||(init&&!filter))&&home()){
+ if(dm)p.setResult(Integer.valueOf(1));else p.setResult(Boolean.TRUE);
+ XposedBridge.log("A54IMS slot0 override "+key+" "+value+"->"+p.getResult());
+ }
+ }
+ }catch(Throwable ignored){}
  String state=p.hasThrowable()?"exception":value instanceof Boolean||value instanceof Integer?String.valueOf(value):"called";
  if(last.putIfAbsent(key+state,"1")==null){
  StringBuilder trace=new StringBuilder();
@@ -26,8 +62,7 @@ public final class Probe implements IXposedHookLoadPackage {
  XposedBridge.log("A54IMS "+key+"="+state+trace);}
  } }).size();
  XposedBridge.log("A54IMS "+parts[0]+"."+method+" hooks="+n);}
- }catch(Throwable e){XposedBridge.log("A54IMS unavailable "+spec);}
- final ThreadLocal<Boolean> eligible=new ThreadLocal<>();
+ }catch(Throwable e){XposedBridge.log("A54IMS unavailable "+e.getClass().getSimpleName()+" "+spec);}
  try{
  Class<?> gov=XposedHelpers.findClass("com.sec.internal.ims.core.RegistrationGovernorBase",l.classLoader);
  int count=XposedBridge.hookAllMethods(gov,"filterService",new XC_MethodHook(){
@@ -57,7 +92,7 @@ public final class Probe implements IXposedHookLoadPackage {
  if(active&&p.getResult() instanceof java.util.Set)XposedBridge.log("A54IMS filter mmtel="+((java.util.Set<?>)p.getResult()).contains("mmtel"));
  }
  }).size();
- XposedBridge.log("A54IMS v2.4 filters="+count);
+ XposedBridge.log("A54IMS v2.5 filters="+count);
  }catch(Throwable e){XposedBridge.log("A54IMS filter unavailable");}
  for(String name:new String[]{"isImsEnabled","isVoLteEnabled"})try{
  XposedHelpers.findAndHookMethod("com.sec.internal.ims.settings.ImsServiceSwitch",l.classLoader,name,new XC_MethodHook(){
@@ -94,7 +129,7 @@ public final class Probe implements IXposedHookLoadPackage {
  if(key.endsWith(":raw/globalsettings")){
  String tag="\"mnoname\": \"Djezzy_DZ\"";
  int pos=src.indexOf(tag);
- if(pos<0||pos!=src.lastIndexOf(tag))return;
+ if(pos<0||pos!=src.lastIndexOf(tag)){XposedBridge.log("A54IMS donor tag missing or ambiguous");return;}
  int end=pos+tag.length();
  out=src.substring(0,end)+",\"use_mss_by_pdn\":true"+src.substring(end);
  }else{
